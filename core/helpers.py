@@ -30,7 +30,13 @@ def get_workspace(request):
     if not request.user.is_authenticated:
         raise PermissionDenied("User must be authenticated")
     
-    # Try to get workspace from user's workspaces
+    workspace_id = request.data.get('workspace') or request.query_params.get('workspace')
+    if workspace_id:
+        try:
+            return Workspace.objects.for_user(request.user).get(id=workspace_id)
+        except Workspace.DoesNotExist as exc:
+            raise PermissionDenied("User does not have access to this workspace") from exc
+
     workspaces = request.user.workspaces.all()
     
     if not workspaces.exists():

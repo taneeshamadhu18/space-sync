@@ -83,9 +83,10 @@ All bulk operations are executed within database transactions using `transaction
 
 ### Backend
 
-* Python 3.8+
+* Python 3.10+
 * Django 4.2
 * Django REST Framework
+* django-filter
 
 ### Database
 
@@ -187,6 +188,16 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
+### Environment
+
+For local development the app uses safe defaults. In production, set:
+
+```bash
+DJANGO_SECRET_KEY=your-secret-key
+DJANGO_DEBUG=False
+DJANGO_ALLOWED_HOSTS=your-domain.com
+```
+
 ### Apply Migrations
 
 ```bash
@@ -203,6 +214,12 @@ python manage.py createsuperuser
 
 ```bash
 python manage.py runserver
+```
+
+### Run Tests
+
+```bash
+python manage.py test
 ```
 
 ---

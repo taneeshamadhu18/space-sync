@@ -3,9 +3,9 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter, OrderingFilter
-from django_filters.rest_framework import DjangoFilterBackend
 from django.db.models import Q, Sum, F, Count, DecimalField
 from django.db import transaction
+from django_filters.rest_framework import DjangoFilterBackend
 
 from .models import Project, Workspace, Space
 from .serializers import (
@@ -37,7 +37,8 @@ class ProjectViewSet(viewsets.ModelViewSet):
     
     serializer_class = ProjectSerializer
     permission_classes = [IsAuthenticated]
-    filter_backends = [SearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ['workspace', 'status']
     search_fields = ['name', 'description']
     ordering_fields = ['name', 'created_at', 'updated_at']
     ordering = ['-created_at']
@@ -70,6 +71,11 @@ class ProjectViewSet(viewsets.ModelViewSet):
         project = self.get_object()
         ensure_project_access(self.request, project)
         serializer.save()
+
+    def perform_destroy(self, instance):
+        """Delete project with access validation."""
+        ensure_project_access(self.request, instance)
+        instance.delete()
     
     def update(self, request, *args, **kwargs):
         """
@@ -118,11 +124,6 @@ class ProjectViewSet(viewsets.ModelViewSet):
         self.perform_update(serializer)
         
         return Response(serializer.data)
-        """
-        Delete project with access validation.
-        """
-        ensure_project_access(self.request, instance)
-        instance.delete()
     
     @action(detail=False, methods=['get'])
     def search(self, request):
@@ -207,7 +208,8 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
     
     serializer_class = WorkspaceSerializer
     permission_classes = [IsAuthenticated]
-    filter_backends = [SearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ['project', 'space_type', 'floor']
     search_fields = ['name', 'description']
     ordering_fields = ['name', 'created_at', 'updated_at']
     ordering = ['-created_at']
@@ -270,7 +272,7 @@ class SpaceViewSet(viewsets.ModelViewSet):
             raise serializers.ValidationError({'project': 'This field is required.'})
         
         try:
-            project = Project.objects.get(id=project_id)
+            project = Project.objects.for_user(self.request.user).get(id=project_id)
         except Project.DoesNotExist:
             raise serializers.ValidationError({'project': 'Project not found.'})
         
@@ -369,7 +371,7 @@ class SpaceViewSet(viewsets.ModelViewSet):
             )
         
         try:
-            project = Project.objects.get(id=project_id)
+            project = Project.objects.for_user(request.user).get(id=project_id)
         except Project.DoesNotExist:
             return Response(
                 {'error': f'Project {project_id} not found'},
@@ -405,6 +407,8 @@ class SpaceViewSet(viewsets.ModelViewSet):
                 space_serializer = SpaceSerializer(
                     data={
                         'name': space_data.get('name'),
+                        'space_type': space_data.get('space_type', 'other'),
+                        'floor': space_data.get('floor', 0),
                         'description': space_data.get('description', ''),
                         'width': space_data.get('width', 0),
                         'length': space_data.get('length', 0),
@@ -485,7 +489,7 @@ class SpaceViewSet(viewsets.ModelViewSet):
                 
                 # Look up the space
                 try:
-                    space = Space.objects.get(id=space_id)
+                    space = self.get_queryset().get(id=space_id)
                 except Space.DoesNotExist:
                     raise serializers.ValidationError({
                         'error': 'Bulk update failed. No spaces were updated.',
@@ -522,7 +526,7 @@ class SpaceViewSet(viewsets.ModelViewSet):
                 
                 # Build update data — only include fields that were provided
                 update_data = {}
-                for field in ['name', 'description', 'width', 'length']:
+                for field in ['name', 'space_type', 'floor', 'description', 'width', 'length']:
                     if field in space_data:
                         update_data[field] = space_data[field]
                 
@@ -593,7 +597,7 @@ class SpaceViewSet(viewsets.ModelViewSet):
             for i, space_id in enumerate(space_ids):
                 # Look up the space
                 try:
-                    space = Space.objects.get(id=space_id)
+                    space = self.get_queryset().get(id=space_id)
                 except Space.DoesNotExist:
                     raise serializers.ValidationError({
                         'error': 'Bulk delete failed. No spaces were deleted.',
@@ -639,7 +643,7 @@ class SpaceViewSet(viewsets.ModelViewSet):
             )
         
         try:
-            project = Project.objects.get(id=project_id)
+            project = Project.objects.for_user(request.user).get(id=project_id)
         except Project.DoesNotExist:
             return Response(
                 {'error': f'Project {project_id} not found'},
@@ -688,7 +692,7 @@ class SpaceViewSet(viewsets.ModelViewSet):
         
         if project_id:
             try:
-                project = Project.objects.get(id=project_id)
+                project = Project.objects.for_user(request.user).get(id=project_id)
             except Project.DoesNotExist:
                 return Response(
                     {'error': f'Project {project_id} not found'},

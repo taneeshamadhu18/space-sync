@@ -44,8 +44,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='workspace',
             name='slug',
-            field=models.SlugField(default='other', unique=''),
-            preserve_default=False,
+            field=models.SlugField(blank=True, default=''),
         ),
         migrations.AlterField(
             model_name='space',

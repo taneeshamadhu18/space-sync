@@ -1,5 +1,10 @@
+from copy import copy
+from decimal import Decimal
+
 from rest_framework import serializers
+
 from .models import Project, Workspace, Space
+from .rules import RuleManager
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -10,20 +15,20 @@ class ProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
         fields = [
-        'id',
-        'name',
-        'client_name',
-        'status',
-        'circulation_percent',
-        'max_buildable_area',
-        'description',
-        'workspace',
-        'workspace_name',
-        'spaces_count',
-        'version',
-        'created_at',
-        'updated_at',
-    ]
+            'id',
+            'name',
+            'client_name',
+            'status',
+            'circulation_percent',
+            'max_buildable_area',
+            'description',
+            'workspace',
+            'workspace_name',
+            'spaces_count',
+            'version',
+            'created_at',
+            'updated_at',
+        ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'workspace_name', 'workspace', 'version']
     
     def get_spaces_count(self, obj):
@@ -33,8 +38,6 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 class ProjectDetailSerializer(ProjectSerializer):
     """Extended serializer for detailed project view with nested spaces."""
-    from .models import Space
-    
     class Meta(ProjectSerializer.Meta):
         fields = ProjectSerializer.Meta.fields + ['spaces']
     
@@ -42,7 +45,10 @@ class ProjectDetailSerializer(ProjectSerializer):
         """Override to include spaces data."""
         data = super().to_representation(instance)
         # Add spaces if needed in detail view
-        spaces = instance.spaces.all().values('id', 'name', 'description', 'created_at')
+        spaces = instance.spaces.all().values(
+            'id', 'name', 'space_type', 'floor', 'description',
+            'width', 'length', 'version', 'created_at', 'updated_at'
+        )
         data['spaces'] = list(spaces)
         return data
 
@@ -55,16 +61,16 @@ class WorkspaceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Workspace
         fields = [
-        'id',
-        'name',
-        'slug',
-        'description',
-        'owner',
-        'owner_username',
-        'projects_count',
-        'created_at',
-        'updated_at',
-    ]
+            'id',
+            'name',
+            'slug',
+            'description',
+            'owner',
+            'owner_username',
+            'projects_count',
+            'created_at',
+            'updated_at',
+        ]
         read_only_fields = ['id', 'owner', 'owner_username', 'created_at', 'updated_at']
     
     def get_projects_count(self, obj):
@@ -79,19 +85,19 @@ class SpaceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Space
         fields = [
-        'id',
-        'name',
-        'space_type',
-        'floor',
-        'description',
-        'project',
-        'project_name',
-        'width',
-        'length',
-        'version',
-        'created_at',
-        'updated_at',
-    ]
+            'id',
+            'name',
+            'space_type',
+            'floor',
+            'description',
+            'project',
+            'project_name',
+            'width',
+            'length',
+            'version',
+            'created_at',
+            'updated_at',
+        ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'project_name', 'project', 'version']
     
     def validate_width(self, value):
@@ -113,8 +119,14 @@ class SpaceSerializer(serializers.ModelSerializer):
         - Both must be > 0 (has dimensions)
         - Cannot have only one > 0
         """
-        width = data.get('width', 0)
-        length = data.get('length', 0)
+        width = data.get(
+            'width',
+            self.instance.width if self.instance is not None else Decimal('0'),
+        )
+        length = data.get(
+            'length',
+            self.instance.length if self.instance is not None else Decimal('0'),
+        )
         
         # Check if one is > 0 and the other is not
         if (width > 0 and length <= 0) or (width <= 0 and length > 0):
@@ -122,6 +134,14 @@ class SpaceSerializer(serializers.ModelSerializer):
                 "Both width and length must be greater than 0, or both should be 0 (no dimensions)."
             )
         
+        candidate = copy(self.instance) if self.instance is not None else Space(**data)
+        for field, value in data.items():
+            setattr(candidate, field, value)
+
+        violations = RuleManager().validate(candidate)
+        if violations:
+            raise serializers.ValidationError({'rules': violations})
+
         return data
 
 
@@ -163,6 +183,21 @@ class BulkSpaceSerializer(serializers.Serializer):
                     f"Space {i}: 'name' is required."
                 )
             
+            if 'floor' in space:
+                try:
+                    int(space['floor'])
+                except (ValueError, TypeError):
+                    raise serializers.ValidationError(
+                        f"Space {i}: floor must be an integer."
+                    )
+
+            if 'space_type' in space:
+                valid_types = {choice[0] for choice in Space.SPACE_TYPES}
+                if space['space_type'] not in valid_types:
+                    raise serializers.ValidationError(
+                        f"Space {i}: space_type must be one of {sorted(valid_types)}."
+                    )
+
             # Validate dimensions if provided
             width = space.get('width', 0)
             length = space.get('length', 0)
@@ -245,6 +280,21 @@ class BulkUpdateSpaceSerializer(serializers.Serializer):
                         raise serializers.ValidationError(
                             f"Space {i}: length cannot be negative."
                         )
+
+            if 'floor' in space:
+                try:
+                    int(space['floor'])
+                except (ValueError, TypeError):
+                    raise serializers.ValidationError(
+                        f"Space {i}: floor must be an integer."
+                    )
+
+            if 'space_type' in space:
+                valid_types = {choice[0] for choice in Space.SPACE_TYPES}
+                if space['space_type'] not in valid_types:
+                    raise serializers.ValidationError(
+                        f"Space {i}: space_type must be one of {sorted(valid_types)}."
+                    )
         
         return value
 
